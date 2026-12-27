@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Play, RotateCcw, Globe, MonitorUp, MonitorX, Activity, Power, PowerOff,
   Smartphone, CheckCircle2, XCircle, AlertTriangle, Loader2,
   RefreshCw, ArrowLeftRight, Inbox, Send as SendIcon, Eye, Copy, KeyRound
 } from "lucide-react";
 import { api } from "@/lib/api";
+import { previewMatchesKey } from "@/lib/deviceKeyPreview";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -308,59 +309,124 @@ export function ControlsPage() {
 
 type Tone = "ok" | "warn" | "muted";
 
-function DeviceKeyPanel() {
-  const [state, setState] = useState<{ configured: boolean; preview: string | null; source: string } | null>(null);
-  const [revealed, setRevealed] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-  const [busy, setBusy] = useState(false);
+type DeviceKeyState = { configured: boolean; preview: string | null; source: string };
 
-  const load = useCallback(() => {
-    api<{ configured: boolean; preview: string | null; source: string }>("/admin/device-key")
-      .then(setState)
-      .catch(() => setState(null));
+const DEVICE_KEY_RECHECK_MS = 15_000;
+
+function fetchDeviceKey() {
+  return api<{ ok: boolean; key: string | null }>("/admin/device-key/reveal", { method: "POST" });
+}
+
+function errorText(err: unknown) {
+  return err instanceof Error ? err.message : "error";
+}
+
+function DeviceKeyPanel() {
+  const [state, setState] = useState<DeviceKeyState | null>(null);
+  const [revealed, setRevealed] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ kind: "warn" | "err"; text: string } | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState<"reveal" | "copy" | "rotate" | null>(null);
+  const revealedRef = useRef<string | null>(null);
+  const loadSeq = useRef(0);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const show = useCallback((key: string | null) => {
+    revealedRef.current = key;
+    setRevealed(key);
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  // Only the newest request may apply: a slow, older answer must not overwrite
+  // a newer one (or discard a key that was fetched after it was sent).
+  const load = useCallback(() => {
+    const seq = ++loadSeq.current;
+    api<DeviceKeyState>("/admin/device-key")
+      .then((next) => {
+        if (seq !== loadSeq.current) return;
+        setState(next);
+        const key = revealedRef.current;
+        if (key && !previewMatchesKey(next.preview, key)) {
+          show(null);
+          setCopied(false);
+          setNotice({ kind: "warn", text: "The key changed on the server — copy it again." });
+        }
+      })
+      .catch(() => { /* keep the last known state; the next check retries */ });
+  }, [show]);
+
+  useEffect(() => {
+    const recheck = () => { if (document.visibilityState === "visible") load(); };
+    load();
+    window.addEventListener("focus", recheck);
+    document.addEventListener("visibilitychange", recheck);
+    const timer = setInterval(recheck, DEVICE_KEY_RECHECK_MS);
+    return () => {
+      window.removeEventListener("focus", recheck);
+      document.removeEventListener("visibilitychange", recheck);
+      clearInterval(timer);
+      clearTimeout(copiedTimer.current);
+    };
+  }, [load]);
 
   async function reveal() {
-    if (revealed) { setRevealed(null); return; }
-    setBusy(true);
+    setNotice(null);
+    if (revealed) { show(null); return; }
+    setBusy("reveal");
     try {
-      const r = await api<{ ok: boolean; key: string | null }>("/admin/device-key/reveal", { method: "POST" });
-      setRevealed(r.key ?? "(no key)");
-    } catch {
-      setRevealed("(failed to load key)");
+      const r = await fetchDeviceKey();
+      show(r.key);
+      load();
+    } catch (err) {
+      setNotice({ kind: "err", text: `Couldn't load the key: ${errorText(err)}` });
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
+  // Always copy what the server holds now, never a value kept in this page.
   async function copyKey() {
-    let key = revealed;
-    if (!key) {
-      try {
-        const r = await api<{ key: string | null }>("/admin/device-key/reveal", { method: "POST" });
-        key = r.key;
-        if (key) setRevealed(key);
-      } catch { return; }
-    }
-    if (!key) return;
+    setNotice(null);
+    setCopied(false);
+    setBusy("copy");
     try {
+      const { key } = await fetchDeviceKey();
+      show(key);
+      load();
+      if (!key) {
+        setNotice({ kind: "err", text: "Nothing copied: the server has no device key." });
+        return;
+      }
       await navigator.clipboard.writeText(key);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch { /* clipboard unavailable */ }
+      clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      setNotice({ kind: "err", text: `Nothing copied: ${errorText(err)}` });
+    } finally {
+      setBusy(null);
+    }
   }
 
   async function rotate() {
     if (!confirm("Generate a NEW device key? Devices using the old key will stop authenticating until you paste the new one.")) return;
-    setBusy(true);
+    setNotice(null);
+    setCopied(false);
+    setBusy("rotate");
     try {
       const r = await api<{ key: string }>("/admin/device-key/rotate", { method: "POST" });
-      setRevealed(r.key);
-      load();
+      setNotice(null);
+      show(r.key);
+    } catch (err) {
+      show(null);
+      setNotice({
+        kind: "err",
+        text: errorText(err) === "device_key_not_saved"
+          ? "The server couldn't save the new key. The old key is still active."
+          : `Couldn't generate a new key: ${errorText(err)}`,
+      });
     } finally {
-      setBusy(false);
+      load();
+      setBusy(null);
     }
   }
 
@@ -373,15 +439,15 @@ function DeviceKeyPanel() {
           <span className="text-muted-foreground">(paste into the Messages app)</span>
         </div>
         <div className="flex gap-1.5">
-          <Button variant="secondary" size="sm" disabled={busy || !state?.configured} onClick={reveal}>
+          <Button variant="secondary" size="sm" disabled={busy !== null || !state?.configured} onClick={reveal}>
             <Eye className="size-3.5" /> {revealed ? "Hide" : "Show"}
           </Button>
-          <Button variant="secondary" size="sm" disabled={busy || !state?.configured} onClick={copyKey}>
+          <Button variant="secondary" size="sm" disabled={busy !== null || !state?.configured} onClick={copyKey}>
             {copied ? <CheckCircle2 className="size-3.5 text-emerald-400" /> : <Copy className="size-3.5" />}
             {copied ? "Copied" : "Copy"}
           </Button>
-          <Button variant="secondary" size="sm" disabled={busy} onClick={rotate} title="Generate a new key">
-            {busy ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />} New
+          <Button variant="secondary" size="sm" disabled={busy !== null} onClick={rotate} title="Generate a new key">
+            {busy === "rotate" ? <Loader2 className="size-3.5 animate-spin" /> : <RotateCcw className="size-3.5" />} New
           </Button>
         </div>
       </div>
@@ -394,6 +460,12 @@ function DeviceKeyPanel() {
           <span className="text-amber-400">No device key yet — press New to generate one</span>
         )}
       </div>
+      {notice && (
+        <p role="alert" className={cn("mt-2 flex items-start gap-1.5 text-[11px]", notice.kind === "err" ? "text-destructive" : "text-amber-400")}>
+          <AlertTriangle className="mt-0.5 size-3 shrink-0" />
+          <span>{notice.text}</span>
+        </p>
+      )}
     </div>
   );
 }
