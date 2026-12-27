@@ -3303,7 +3303,8 @@ app.post("/admin/device-key/rotate", {
     description: "Generates a fresh device key, persists it, and returns it once. Devices configured with the old key stop authenticating immediately — paste the new key into the app. **Master token only.**",
     tags: ["Admin"],
     response: {
-      200: { type: "object", properties: { ok: { type: "boolean" }, key: { type: "string" }, preview: { type: "string" } } }
+      200: { type: "object", properties: { ok: { type: "boolean" }, key: { type: "string" }, preview: { type: "string" } } },
+      500: { type: "object", properties: { error: { type: "string" } } }
     }
   }
 }, async (request, reply) => {
@@ -3313,7 +3314,14 @@ app.post("/admin/device-key/rotate", {
     reply.code(429).send({ error: "rate_limited" });
     return;
   }
-  const key = await deviceKeyStore.generate();
+  let key;
+  try {
+    key = await deviceKeyStore.generate();
+  } catch (err) {
+    app.log.error({ code: err.code || "unknown" }, "device key not saved");
+    reply.code(500).send({ error: "device_key_not_saved" });
+    return;
+  }
   app.log.info({ preview: deviceKeyStore.preview() }, "device key rotated");
   return { ok: true, key, preview: deviceKeyStore.preview() };
 });
@@ -5949,6 +5957,16 @@ async function main() {
   await loadSendPower();
   await loadManualQueuePause();
   await deviceKeyStore.load();
+  const deviceKeyInfo = {
+    preview: deviceKeyStore.preview(),
+    source: deviceKeyStore.source,
+    updatedAt: deviceKeyStore.updatedAt
+  };
+  if (deviceKeyStore.loadError) {
+    app.log.warn({ ...deviceKeyInfo, loadError: deviceKeyStore.loadError }, "device key file could not be loaded; using fallback");
+  } else {
+    app.log.info(deviceKeyInfo, "device key loaded");
+  }
   await client.load();
   client.refreshConversationInterval();
   // Always acquire a transient startup pause. BullMQ's persisted paused state
