@@ -1,3 +1,17 @@
+### GMweb 0.21.0: linked browsers stay linked while used
+
+A browser linked by the phone (`WEB_PWA` with a phone-signed certificate) is no
+longer dropped seven days after linking. Every use renews it; it ends only after
+30 days unused, on revocation or unlink, or at the certificate expiry (at most
+180 days). Browsers linked before this release are renewed too, if their session
+has not already expired. `GET /api/v1/linked-session` re-sets the cookie for such
+sessions and answers with `Cache-Control: no-store`. Treat a browser as unlinked
+only when that endpoint returns `200` with `authenticated: false`; retry on
+network errors and non-`200` responses. PWA access token, dashboard-bridge and
+`AI_AGENT` sessions keep the fixed 7-day life. An applied
+`DEVICE_CAPABILITIES_CHANGED` trust statement now takes effect on the device's
+live sessions at once (limited to what its device type allows).
+
 ### GMweb 0.20.7: device-token transport for linked AI devices (`xr-ga-008-device-token`)
 
 `POST /api/v1/pairing/complete` now returns the linked-session credential to a
