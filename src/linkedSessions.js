@@ -1,7 +1,7 @@
 "use strict";
 const crypto = require("node:crypto");
 const { db } = require("./pairingDb");
-const { assertDeviceRegistration, WEB_PWA, AI_AGENT } = require("./devicePolicy");
+const { assertDeviceRegistration, deviceTypePolicy, WEB_PWA, AI_AGENT } = require("./devicePolicy");
 const COOKIE_NAME = "gmweb_linked_session";
 // Fixed life of every session that is not backed by a phone certificate
 // (recovery, dashboard bridge, AI_AGENT).
@@ -91,6 +91,22 @@ function presence() {
     ORDER BY s.last_seen DESC`).all().map(row => ({ ...row,
       onlineNow: Date.now() - row.lastSeenAt < 90000 }));
 }
+// The phone changed what this device may do (DEVICE_CAPABILITIES_CHANGED). A
+// session outlives that decision, so rewrite it: nothing the device type does
+// not allow is stored, and a missing list means no capabilities.
+function setDeviceCapabilities(deviceId, capabilities) {
+  db().transaction(() => {
+    gc();
+    const update = db().prepare("UPDATE linked_sessions SET payload = ? WHERE token_hash = ?");
+    for (const row of db().prepare("SELECT token_hash, payload FROM linked_sessions WHERE device_id = ?").all(deviceId)) {
+      const session = JSON.parse(row.payload);
+      const policy = deviceTypePolicy(session.deviceType || WEB_PWA);
+      const allowed = policy ? [...policy.required_capabilities, ...policy.optional_capabilities] : [];
+      session.capabilities = Array.isArray(capabilities) ? capabilities.filter(cap => allowed.includes(cap)) : [];
+      update.run(JSON.stringify(session), row.token_hash);
+    }
+  }).immediate();
+}
 function revokeDevice(deviceId) {
   db().transaction(() => {
     db().prepare("DELETE FROM linked_session_presence WHERE token_hash IN (SELECT token_hash FROM linked_sessions WHERE device_id = ?)").run(deviceId);
@@ -105,4 +121,4 @@ function telemetry() {
     max(expires_at) AS sessionExpiresAt FROM linked_sessions GROUP BY device_id`).all()
     .map(row => ({ ...row, sessionActive: true, onlineNow: Date.now() - row.lastSeenAt < 90000 }));
 }
-module.exports = { COOKIE_NAME, SESSION_TTL_MS, LINK_IDLE_TTL_MS, issue, resolve, observe, presence, revokeDevice, telemetry };
+module.exports = { COOKIE_NAME, SESSION_TTL_MS, LINK_IDLE_TTL_MS, issue, resolve, observe, presence, revokeDevice, setDeviceCapabilities, telemetry };

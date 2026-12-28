@@ -49,6 +49,8 @@ most 180 days). `GET /api/v1/linked-session` re-sets its cookie, whose Max-Age
 runs to the certificate expiry. Recovery, dashboard-bridge and `AI_AGENT`
 sessions last at most seven days, without renewal. No session exceeds its
 certificate expiry.
+An applied `DEVICE_CAPABILITIES_CHANGED` statement replaces the capabilities of
+the device's live sessions, limited to what its device type allows.
 Revocation also removes unredeemed approvals, preventing late completion.
 HTTP access is denied on the next request after server receipt of revocation;
 an open SSE is closed and the PWA returns to pairing within approximately one
