@@ -35,6 +35,8 @@ test("a signed capability change applies to the live session, and only when appl
     trustRoot: fixture.rootPublicKey } });
 
   const app = Fastify({ logger: false });
+  // Mirrors server.js, which registers the same limiter ahead of its auth hook.
+  await app.register(require("@fastify/rate-limit"), { global: false });
   await app.register(require("@fastify/cookie"));
   const parse = app.getDefaultJsonParser("error", "error");
   app.removeContentTypeParser("application/json");
