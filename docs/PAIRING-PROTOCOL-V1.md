@@ -43,10 +43,11 @@ Approval consumption, challenge consumption/session issuance, and trust
 revocation/session invalidation are transactional. State lives in
 `pairing_sessions`, `pairing_challenges`, `linked_sessions` and
 `primary_setup_claims` in the existing `data/control-plane.db`.
-A certificate-backed `WEB_PWA` session is renewed by use: it ends after 30 days
-unused, on revocation or unlink, or at the phone-signed certificate expiry (at
-most 180 days). `GET /api/v1/linked-session` re-sets its cookie, whose Max-Age
-runs to the certificate expiry. Recovery, dashboard-bridge and `AI_AGENT`
+A certificate-backed `WEB_PWA` or `ANDROID_TABLET` session is renewed by use: it
+ends after 30 days unused, on revocation or unlink, or at the phone-signed
+certificate expiry (at most 180 days). For `WEB_PWA`,
+`GET /api/v1/linked-session` re-sets the cookie, whose Max-Age runs to the
+certificate expiry. Recovery, dashboard-bridge and `AI_AGENT`
 sessions last at most seven days, without renewal. No session exceeds its
 certificate expiry.
 An applied `DEVICE_CAPABILITIES_CHANGED` statement replaces the capabilities of

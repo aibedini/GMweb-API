@@ -28,10 +28,21 @@ encrypted payload (`400 encrypted_command_required` otherwise). Any other type,
 including `SUGGESTIONS_READY`, is `403 command_type_not_allowed_for_device`.
 A tablet sees only the commands it created.
 
-`DELETE /api/v1/linked-session` unlinks this tablet only. From then on, and for
-an expired token or a revocation by the phone, calls return
+The token lives as a linked browser's session does (0.21.0): every use renews
+it, and it ends only after 30 days unused, on revocation or unlink, or at the
+certificate expiry (at most 180 days). The token string does not change. An
+applied `DEVICE_CAPABILITIES_CHANGED` statement takes effect on it at once and
+can never add `MANAGE_DEVICES` or `AI_SUGGEST`.
+
+`DELETE /api/v1/linked-session` unlinks this tablet only. From then on, and after
+expiry or a revocation by the phone, calls return
 `401 {"error":"invalid_device_token"}`: wipe the phone database, keys and token.
-A network error or a 5xx is not an unlink. `/admin/*`, `/gateway/*` and
+To check the link, call `GET /api/v1/sync` or
+`GET /api/v1/linked-device/status` and treat only that `401` as unlinked; a
+network error or a 5xx is not an unlink. Do not use
+`GET /api/v1/linked-session` as a link check: it reads only the browser cookie,
+so with a `Device` token, valid or not, it answers `200` with
+`authenticated: false`. `/admin/*`, `/gateway/*` and
 `/api/v1/agent/*` are never open to this token.
 
 ### GMweb 0.21.0: linked browsers stay linked while used

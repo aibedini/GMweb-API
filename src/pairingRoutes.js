@@ -658,7 +658,8 @@ function registerPairingRoutes(app, { agentAuthService, config, checkRateLimit, 
     const token = request.cookies ? request.cookies[linkedSessions.COOKIE_NAME] : "";
     const session = linkedSessions.resolve(token);
     // Extends cookies already issued with a shorter Max-Age.
-    if (session?.certificateExpiresAt) setLinkedSessionCookie(reply, token, session.certificateExpiresAt);
+    if (session?.certificateExpiresAt && !usesDeviceToken(session.deviceType))
+      setLinkedSessionCookie(reply, token, session.certificateExpiresAt);
     if (!session) {
       return { authenticated: false, deviceId: null, deviceType: null, capabilities: [], trustSequence: 0, historyStage: null };
     }

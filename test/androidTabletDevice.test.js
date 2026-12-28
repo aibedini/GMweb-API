@@ -28,6 +28,7 @@ const { CommandEngine } = require("../src/commandEngine");
 const { authorizeLinkedSession } = require("../src/linkedDeviceAuth");
 const { certificateFailureReport } = require("../src/pairingCertificate");
 const { canonicalCertificate } = require("../shared/pairingProtocol.mjs");
+const { linkedDeviceLabel } = require("../src/devicePolicy");
 const { root, rootPublicKey } = require("./pairingFixture");
 
 const TABLET = "ANDROID_TABLET";
@@ -50,10 +51,12 @@ let db;
 let app;
 let eventStore;
 let commandEngine;
+let agent;
 
 beforeEach(async () => {
   db = new Database(":memory:");
   configure(db);
+  agent = null;
   pairing._reset();
   eventStore = new EventStore(db);
   commandEngine = new CommandEngine(db);
@@ -67,6 +70,8 @@ beforeEach(async () => {
       return done();
     }
     if (request.url.startsWith("/api/v1/pairing/")) return done();
+    // Authenticated by authorizeAgent inside the route.
+    if (request.url === "/api/v1/agent/trust/statements" && agent) return done();
     const access = authorizeLinkedSession(request, reply);
     if (access === "denied") return;
     if (access === "allowed") return done();
@@ -83,7 +88,7 @@ beforeEach(async () => {
     accountId: ACCOUNT,
     linkedSessions,
     agentAuthService,
-    authorizeAgent: () => null,
+    authorizeAgent: () => agent,
     checkRateLimit: () => ({ allowed: true, retryAfterSeconds: 1 }),
   });
   registerGatewayRoutes(app, {
@@ -147,12 +152,13 @@ function approve(pairingSessionId, certificate) {
 }
 
 /** session → approve → status → complete, all over HTTP. */
-async function pair(deviceId, { deviceType = TABLET, capabilities = BASE_CAPS } = {}) {
+async function pair(deviceId, { deviceType = TABLET, capabilities = BASE_CAPS, lifetime } = {}) {
   pairing._reset();
   const created = (await createSession(deviceId, deviceType)).json();
   const { pairingSessionId, pollSecret } = created;
   const approved = await approve(pairingSessionId,
-    certificateFor(pairingSessionId, { capabilities: [...capabilities] }));
+    certificateFor(pairingSessionId, { capabilities: [...capabilities],
+      ...(lifetime ? { expiresAt: Date.now() + lifetime } : {}) }));
   assert.equal(approved.statusCode, 200, approved.body);
   const status = (await app.inject({
     method: "GET",
@@ -379,7 +385,8 @@ describe("ANDROID_TABLET token on the linked-device surface", () => {
         ["GET", "/admin/device-telemetry"],
         ["GET", "/gateway/pull"],
       ]) {
-        const res = await app.inject({ method, url, headers: device(token), // A schema-valid body: validation runs before the auth preHandler.
+        // A schema-valid body: validation runs before the auth preHandler.
+        const res = await app.inject({ method, url, headers: device(token),
           ...(method === "POST" ? { payload: { type: "SEND_SMS", ...envelope } } : {}) });
         assert.equal(res.statusCode, 401, `${method} ${url}: ${res.body}`);
         assert.equal(res.json().error, "invalid_device_token", `${method} ${url}`);
@@ -404,4 +411,96 @@ describe("ANDROID_TABLET token on the linked-device surface", () => {
       assert.equal(res.statusCode, 200, res.body);
     }
   });
+});
+
+// Same fake clock as test/linkedSessionRenewal.test.js.
+describe("ANDROID_TABLET session lifetime and capability changes", () => {
+  const DAY = 86400000;
+  const realNow = Date.now;
+  let clock;
+
+  beforeEach(() => {
+    clock = realNow();
+    Date.now = () => clock;
+  });
+  afterEach(() => { Date.now = realNow; });
+
+  const advance = (days) => { clock += days * DAY; };
+  const use = (token) => app.inject({ method: "GET", url: "/api/v1/linked-device/status", headers: device(token) });
+  async function assertUnlinked(token) {
+    const res = await use(token);
+    assert.equal(res.statusCode, 401, res.body);
+    assert.equal(res.json().error, "invalid_device_token");
+  }
+
+  test("a tablet used now and then stays linked past 7 and 30 days", async () => {
+    const token = await tabletToken("tablet-renew", { lifetime: 180 * DAY });
+    for (let day = 6; day <= 90; day += 6) {
+      advance(6);
+      const res = await use(token);
+      assert.equal(res.statusCode, 200, `day ${day}: ${res.body}`);
+    }
+  });
+
+  test("a tablet idle for 30 days is unlinked", async () => {
+    const token = await tabletToken("tablet-idle", { lifetime: 180 * DAY });
+    advance(29);
+    assert.equal((await use(token)).statusCode, 200);
+    advance(30);
+    await assertUnlinked(token);
+  });
+
+  test("daily use never outlives the certificate", async () => {
+    const start = clock;
+    const token = await tabletToken("tablet-cert", { lifetime: 50 * DAY });
+    for (let day = 1; day < 50; day++) {
+      advance(1);
+      const res = await use(token);
+      assert.equal(res.statusCode, 200, `day ${day}: ${res.body}`);
+      assert.ok(linkedSessions.resolve(token).expiresAt <= start + 50 * DAY);
+    }
+    advance(1);
+    await assertUnlinked(token);
+  });
+
+  test("a capability change adds and removes optional grants, never MANAGE_DEVICES or AI_SUGGEST", async () => {
+    const token = await tabletToken("tablet-change", { lifetime: 180 * DAY });
+    agent = { deviceId: "primary-phone", role: "PRIMARY_TRUST_AGENT" };
+    const change = async (trustSequence, capabilities) => {
+      const res = await app.inject({
+        method: "POST", url: "/api/v1/agent/trust/statements",
+        payload: { statement: { statementId: `cap-${trustSequence}`, operation: "DEVICE_CAPABILITIES_CHANGED",
+          deviceId: "tablet-change", accountId: ACCOUNT, trustSequence, capabilities,
+          issuedAt: Date.now(), rootSignature: `sig-${trustSequence}` } },
+      });
+      assert.equal(res.json().applied, true, res.body);
+    };
+    const contacts = () => app.inject({ method: "GET", url: "/api/v1/linked-device/contacts/events",
+      headers: device(token) });
+    const granted = () => linkedSessions.resolve(token).capabilities;
+
+    assert.equal((await contacts()).statusCode, 403);
+    await change(1, [...BASE_CAPS, "CONTACTS_READ", "MANAGE_DEVICES", "AI_SUGGEST"]);
+    assert.deepEqual(granted(), [...BASE_CAPS, "CONTACTS_READ"]);
+    assert.notEqual((await contacts()).statusCode, 403);
+    assert.equal((await command(token, "SUGGESTIONS_READY")).statusCode, 403);
+
+    await change(2, [...BASE_CAPS]);
+    assert.deepEqual(granted(), [...BASE_CAPS]);
+    assert.equal((await contacts()).statusCode, 403);
+  });
+
+  test("linked-session never sets a cookie for a tablet token", async () => {
+    const token = await tabletToken("tablet-no-cookie", { lifetime: 180 * DAY });
+    const res = await app.inject({ method: "GET", url: "/api/v1/linked-session", cookies: { [COOKIE]: token } });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(res.headers["set-cookie"], undefined);
+  });
+});
+
+test("the activity log names each linked device type", () => {
+  assert.equal(linkedDeviceLabel(TABLET), "Linked tablet");
+  assert.equal(linkedDeviceLabel("AI_AGENT"), "Linked AI device");
+  assert.equal(linkedDeviceLabel("WEB_PWA"), "Linked PWA");
+  assert.equal(linkedDeviceLabel(undefined), "Linked PWA");
 });

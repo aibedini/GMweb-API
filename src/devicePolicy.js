@@ -133,6 +133,12 @@ function usesDeviceToken(deviceType) {
   return deviceType === AI_AGENT || deviceType === ANDROID_TABLET;
 }
 
+/** Activity-log name of a linked device; no type means a browser session. */
+function linkedDeviceLabel(deviceType) {
+  if (deviceType === ANDROID_TABLET) return "Linked tablet";
+  return isAiDevice(deviceType) ? "Linked AI device" : "Linked PWA";
+}
+
 /**
  * Command-relay predicate for a linked device. WEB_PWA (and legacy sessions
  * with no deviceType) keep their existing per-route capability checks here;
@@ -204,6 +210,7 @@ module.exports = {
   deviceCommandViolation,
   isAiDevice,
   usesDeviceToken,
+  linkedDeviceLabel,
   assertDeviceRegistration,
   assertCommandAllowedForDevice,
 };

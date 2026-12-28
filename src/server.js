@@ -3,6 +3,7 @@ const cors = require("@fastify/cors");
 const cookie = require("@fastify/cookie");
 const linkedSessions = require("./linkedSessions");
 const { authorizeLinkedSession } = require("./linkedDeviceAuth");
+const { linkedDeviceLabel } = require("./devicePolicy");
 const proxy = require("@fastify/http-proxy");
 const swagger = require("@fastify/swagger");
 const swaggerUi = require("@fastify/swagger-ui");
@@ -998,7 +999,7 @@ function requireToken(request, reply, done) {
 
 function activityActor(request) {
   if (request._projectKey) return { type: "api_key", name: request._projectKey.name, id: request._projectKey.id };
-  if (request.linkedDevice) return { type: "device", name: "Linked PWA", id: shortLogHash(request.linkedDevice.deviceId) };
+  if (request.linkedDevice) return { type: "device", name: linkedDeviceLabel(request.linkedDevice.deviceType), id: shortLogHash(request.linkedDevice.deviceId) };
   if (requestPath(request.url).startsWith("/gateway/")) return { type: "device", name: "Android gateway" };
   if (dashboardSession(request)) return { type: "dashboard", name: config.dashboardUsername || "Dashboard operator" };
   if (bearerToken(request)) return { type: "master", name: "Master API token" };
