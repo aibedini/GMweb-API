@@ -42,7 +42,7 @@ test("device_type_policy classifies every capability exactly once per device typ
   const all = [...universe()].sort();
   const policy = schema.device_type_policy;
   assert.ok(policy && typeof policy === "object", "device_type_policy is mandatory");
-  assert.deepEqual(Object.keys(policy).filter(k => !k.startsWith("$")).sort(), ["AI_AGENT", "WEB_PWA"]);
+  assert.deepEqual(Object.keys(policy).filter(k => !k.startsWith("$")).sort(), ["AI_AGENT", "ANDROID_TABLET", "WEB_PWA"]);
 
   // WEB_PWA keeps today's semantics: the base set is mandatory, sensitive and
   // reserved grants stay optional, AI_SUGGEST is forbidden.
@@ -65,7 +65,13 @@ test("device_type_policy classifies every capability exactly once per device typ
   ]);
   assert.deepEqual(policy.AI_AGENT.history_grant, ["FROM_NOW_ON"]);
 
-  for (const deviceType of ["WEB_PWA", "AI_AGENT"]) {
+  // ANDROID_TABLET: a browser's messaging rights, minus device management.
+  assert.deepEqual(policy.ANDROID_TABLET.required_capabilities, d.base);
+  assert.deepEqual(policy.ANDROID_TABLET.optional_capabilities, d.sensitive);
+  assert.deepEqual(policy.ANDROID_TABLET.forbidden_capabilities, [...d.reserved, ...d.ai]);
+  assert.deepEqual(policy.ANDROID_TABLET.history_grant, ["FULL_HISTORY", "FROM_NOW_ON"]);
+
+  for (const deviceType of ["WEB_PWA", "AI_AGENT", "ANDROID_TABLET"]) {
     const p = policy[deviceType];
     const classified = [...p.required_capabilities, ...p.optional_capabilities, ...p.forbidden_capabilities].sort();
     assert.deepEqual(classified, all,
@@ -90,6 +96,7 @@ test("server certificate policy reads base/sensitive/reserved/ai from the schema
   assert.deepEqual(policy.requiredCapabilitiesFor("WEB_PWA"),
     schema.device_type_policy.WEB_PWA.required_capabilities);
   assert.deepEqual(policy.requiredCapabilitiesFor("AI_AGENT"), ["READ_MESSAGES", "AI_SUGGEST"]);
+  assert.deepEqual(policy.requiredCapabilitiesFor("ANDROID_TABLET"), schema.capability_definitions.base);
   assert.equal(policy.requiredCapabilitiesFor("UNKNOWN_DEVICE"), null);
 });
 

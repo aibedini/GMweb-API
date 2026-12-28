@@ -1,3 +1,39 @@
+### GMweb 0.22.0: linked Android tablet
+
+A tablet links to the phone the way a browser does, as device type
+`ANDROID_TABLET`, and authenticates like a native device.
+
+1. `POST /api/v1/pairing/session` with `deviceType: "ANDROID_TABLET"`. Show the
+   QR or pairing code and poll `GET /api/v1/pairing/status`, as a browser does.
+   The server still needs the `https` web origin and API origin in the
+   transcript (both server-derived).
+2. The phone signs a certificate with `deviceType: "ANDROID_TABLET"`.
+   Required: `READ_MESSAGES`, `SEND_MESSAGES`, `MARK_READ`,
+   `RECEIVE_NOTIFICATIONS`. Optional: `CONTACTS_READ`, `READ_OTP`,
+   `READ_BANK_SECURITY`, `READ_PASSWORD_RESET`, `READ_AUTH_CODES`,
+   `READ_FINANCIAL_NOTIFICATIONS`. Forbidden: `MANAGE_DEVICES`, `AI_SUGGEST`.
+   History grant: `FULL_HISTORY` or `FROM_NOW_ON`.
+3. `POST /api/v1/pairing/complete` returns `token` and sets no cookie. Keep it
+   in the Android Keystore; never log it or put it in a URL. Send it as
+   `Authorization: Device <token>`.
+
+The token opens the same surface as a browser's linked session: `sync`,
+`sync/ack`, the `/api/v1/web/*` reads, `keyring`, `key-grants`, `telemetry`,
+`status`, `command-key` and commands. The wake-up signal is the existing
+`GET /api/v1/sse` stream; it carries no message content.
+
+A tablet may create only `SEND_SMS`, `MARK_THREAD_READ`,
+`REFRESH_DEVICE_TELEMETRY` and `FETCH_THREAD_HISTORY`, each as an `envelope.v1`
+encrypted payload (`400 encrypted_command_required` otherwise). Any other type,
+including `SUGGESTIONS_READY`, is `403 command_type_not_allowed_for_device`.
+A tablet sees only the commands it created.
+
+`DELETE /api/v1/linked-session` unlinks this tablet only. From then on, and for
+an expired token or a revocation by the phone, calls return
+`401 {"error":"invalid_device_token"}`: wipe the phone database, keys and token.
+A network error or a 5xx is not an unlink. `/admin/*`, `/gateway/*` and
+`/api/v1/agent/*` are never open to this token.
+
 ### GMweb 0.20.7: device-token transport for linked AI devices (`xr-ga-008-device-token`)
 
 `POST /api/v1/pairing/complete` now returns the linked-session credential to a

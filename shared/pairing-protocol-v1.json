@@ -71,6 +71,31 @@
       "history_grant": [
         "FROM_NOW_ON"
       ]
+    },
+    "ANDROID_TABLET": {
+      "$comment": "An Android tablet linked like a browser, with a device token instead of a cookie. A browser's messaging rights, never MANAGE_DEVICES or AI_SUGGEST.",
+      "required_capabilities": [
+        "READ_MESSAGES",
+        "SEND_MESSAGES",
+        "MARK_READ",
+        "RECEIVE_NOTIFICATIONS"
+      ],
+      "optional_capabilities": [
+        "CONTACTS_READ",
+        "READ_OTP",
+        "READ_BANK_SECURITY",
+        "READ_PASSWORD_RESET",
+        "READ_AUTH_CODES",
+        "READ_FINANCIAL_NOTIFICATIONS"
+      ],
+      "forbidden_capabilities": [
+        "MANAGE_DEVICES",
+        "AI_SUGGEST"
+      ],
+      "history_grant": [
+        "FULL_HISTORY",
+        "FROM_NOW_ON"
+      ]
     }
   },
   "vectors": [

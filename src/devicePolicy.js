@@ -14,7 +14,8 @@
  * Fail-closed: an unknown device type, an unknown capability, a forbidden
  * capability or a missing required capability is always a violation — there is
  * no default that grants anything. WEB_PWA behaviour is unchanged: base is
- * mandatory and every sensitive/reserved grant stays optional.
+ * mandatory and every sensitive/reserved grant stays optional. ANDROID_TABLET is the same
+ * minus MANAGE_DEVICES, which is forbidden.
  *
  * The startup checks below make a one-sided schema edit impossible: every
  * capability in the universe must be classified exactly once per device type
@@ -36,6 +37,7 @@ if (!DEVICE_TYPE_POLICY || typeof DEVICE_TYPE_POLICY !== "object" || Array.isArr
 
 const WEB_PWA = "WEB_PWA";
 const AI_AGENT = "AI_AGENT";
+const ANDROID_TABLET = "ANDROID_TABLET";
 
 const DEVICE_TYPES = Object.freeze(
   Object.keys(DEVICE_TYPE_POLICY).filter((key) => !key.startsWith("$"))
@@ -76,6 +78,11 @@ for (const deviceType of DEVICE_TYPES) {
 const AI_COMMAND_ALLOWLIST = Object.freeze(["SUGGESTIONS_READY"]);
 // Documented explicitly for reviewers/tests; AI_COMMAND_ALLOWLIST is authoritative.
 const AI_FORBIDDEN_COMMAND_TYPES = Object.freeze(["SEND_SMS", "SEND_MESSAGES"]);
+// The command types the browser client creates, each with its own capability
+// check on the route. A tablet gets exactly these.
+const TABLET_COMMAND_ALLOWLIST = Object.freeze(
+  ["SEND_SMS", "MARK_THREAD_READ", "REFRESH_DEVICE_TELEMETRY", "FETCH_THREAD_HISTORY"]
+);
 
 function deviceTypePolicy(deviceType) {
   if (typeof deviceType !== "string" || !Object.prototype.hasOwnProperty.call(DEVICE_TYPE_POLICY, deviceType)) {
@@ -121,14 +128,25 @@ function isAiDevice(deviceType) {
   return deviceType === AI_AGENT;
 }
 
+/** Native clients get the session token in the body instead of a cookie. */
+function usesDeviceToken(deviceType) {
+  return deviceType === AI_AGENT || deviceType === ANDROID_TABLET;
+}
+
 /**
  * Command-relay predicate for a linked device. WEB_PWA (and legacy sessions
  * with no deviceType) keep their existing per-route capability checks here;
+ * ANDROID_TABLET keeps those checks and is limited to the tablet allowlist;
  * AI_AGENT is restricted to the AI allowlist and must actually hold AI_SUGGEST.
  * Returns `null` when allowed, otherwise a safe violation report.
  */
 function deviceCommandViolation({ deviceType, capabilities, type } = {}) {
   if (deviceType === undefined || deviceType === null || deviceType === WEB_PWA) return null;
+  const commandType = typeof type === "string" ? type : String(type ?? "");
+  if (deviceType === ANDROID_TABLET) {
+    return TABLET_COMMAND_ALLOWLIST.includes(commandType)
+      ? null : { predicate: "command_type_not_allowed", commandType };
+  }
   if (!isAiDevice(deviceType) || !deviceTypePolicy(deviceType)) {
     return { predicate: "unknown_device_type" };
   }
@@ -136,7 +154,6 @@ function deviceCommandViolation({ deviceType, capabilities, type } = {}) {
   if (!caps.includes("AI_SUGGEST")) {
     return { predicate: "missing_capability", capability: "AI_SUGGEST" };
   }
-  const commandType = typeof type === "string" ? type : String(type ?? "");
   if (!AI_COMMAND_ALLOWLIST.includes(commandType)) {
     return { predicate: "command_type_not_allowed", commandType };
   }
@@ -178,12 +195,15 @@ module.exports = {
   DEVICE_TYPES,
   WEB_PWA,
   AI_AGENT,
+  ANDROID_TABLET,
+  TABLET_COMMAND_ALLOWLIST,
   AI_COMMAND_ALLOWLIST,
   AI_FORBIDDEN_COMMAND_TYPES,
   deviceTypePolicy,
   capabilityViolation,
   deviceCommandViolation,
   isAiDevice,
+  usesDeviceToken,
   assertDeviceRegistration,
   assertCommandAllowedForDevice,
 };

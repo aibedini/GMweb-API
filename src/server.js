@@ -835,7 +835,7 @@ function requireToken(request, reply, done) {
   //
   // Two credentials share ONE decision (src/linkedDeviceAuth.js):
   //   * the `gmweb_linked_session` HttpOnly cookie (browser / WEB_PWA), and
-  //   * `Authorization: Device <token>` (native AI_AGENT, XR-GA-008).
+  //   * `Authorization: Device <token>` (native AI_AGENT / ANDROID_TABLET).
   // Both go through the same capability whitelist and the same
   // `request.linkedDevice` binding. A valid cookie always wins; without one,
   // a Device header is resolved with linkedSessions.resolve(). Invalid,
@@ -3472,7 +3472,7 @@ app.get("/api/v1/sse", {
   attachSseHeartbeat(reply);
 
   if (request.linkedDevice) {
-    // Cookie (browser) or Device-token (AI_AGENT) credential — both are
+    // Cookie (browser) or Device-token (native device) credential — both are
     // re-checked for revocation while the stream is open. The raw token stays
     // in memory only; streaming logs never include it.
     reply._linkedToken = request.linkedDeviceToken ||
