@@ -112,6 +112,19 @@ function markPairing(request, stage, status, reason, identifiers = {}) {
   };
 }
 
+// The server row decides when an idle link ends; the cookie only has to
+// outlive it, so it lasts until the certificate expires.
+function setLinkedSessionCookie(reply, token, certificateExpiresAt) {
+  if (typeof reply.setCookie !== "function") return;
+  reply.setCookie(linkedSessions.COOKIE_NAME, token, {
+    httpOnly: true,
+    secure: true,
+    sameSite: "strict",
+    path: "/",
+    maxAge: Math.floor((certificateExpiresAt - Date.now()) / 1000),
+  });
+}
+
 function registerPairingRoutes(app, { agentAuthService, config, checkRateLimit, eventStore, accountId }) {
   // BLOCKER 7: production origin is fail-closed. Header-derived origins are
   // only allowed outside production (trustProxy + forwarded headers must not
@@ -604,15 +617,7 @@ function registerPairingRoutes(app, { agentAuthService, config, checkRateLimit, 
     // A native client gets the token in the body and no cookie. WEB_PWA keeps
     // the HttpOnly cookie and never sees the token.
     const deviceToken = usesDeviceToken(cert.deviceType);
-    if (!deviceToken) {
-      reply.setCookie(linkedSessions.COOKIE_NAME, token, {
-        httpOnly: true,
-        secure: true,
-        sameSite: "strict",
-        path: "/",
-        maxAge: Math.floor(linkedSessions.SESSION_TTL_MS / 1000),
-      });
-    }
+    if (!deviceToken) setLinkedSessionCookie(reply, token, cert.expiresAt);
     markPairing(request, "WEB_LINK_SESSION", "SUCCESS", "linked_session_issued", {
       sessionId: body.pairingSessionId,
       deviceId: taken.deviceId,
@@ -649,8 +654,11 @@ function registerPairingRoutes(app, { agentAuthService, config, checkRateLimit, 
       }
     }
   }, async (request, reply) => {
+    reply.header("cache-control", "no-store");
     const token = request.cookies ? request.cookies[linkedSessions.COOKIE_NAME] : "";
     const session = linkedSessions.resolve(token);
+    // Extends cookies already issued with a shorter Max-Age.
+    if (session?.certificateExpiresAt) setLinkedSessionCookie(reply, token, session.certificateExpiresAt);
     if (!session) {
       return { authenticated: false, deviceId: null, deviceType: null, capabilities: [], trustSequence: 0, historyStage: null };
     }

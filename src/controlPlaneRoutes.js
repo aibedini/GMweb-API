@@ -137,6 +137,9 @@ function registerControlPlaneRoutes(app, { trustRegistry, commandEngine, eventSt
       console.log(`[trustRegistry] revocation_applied deviceId=${statement.deviceId} sequence=${result.trustSequence}`);
       linkedSessions?.revokeDevice(statement.deviceId);
     }
+    if (result.applied && statement.operation === "DEVICE_CAPABILITIES_CHANGED") {
+      linkedSessions?.setDeviceCapabilities(statement.deviceId, statement.capabilities);
+    }
     return result;
   }).immediate();
 
