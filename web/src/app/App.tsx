@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Button, useMediaQuery } from "@heroui/react";
+import { Alert, Button, Card, useMediaQuery } from "@heroui/react";
 import { syncVisibleInbox, loadContactsOnDemand, listRecentEvents, listAggregateEventsPage, listContacts, listConversations, listChangedConversationHeads, getCursor, getBrowserSyncStatus, resetLocal, subscribeSyncAvailable, subscribeKeyMaintenance, type BrowserSyncStatus, type StoredContact, type StoredEvent } from "../lib/sync";
 import { messagesForAggregate, reconcileConversationHead, type ConversationProjection } from "../lib/inbox";
 import { createCommand, fetchCommand, fetchLinkedDeviceStatus, fetchLinkedSessions, fetchPrimaryCommandKey, fetchPrimaryTelemetry, fetchTrustSnapshot, health, CommandKeyError, type DeviceTelemetry, type EncryptedCommandType, type LinkedBrowserSession, type LinkedDeviceStatus, type PrimaryCommandKey, type TrustSnapshot } from "../lib/api";
@@ -7,6 +7,7 @@ import { encryptCommand, CommandCryptoError } from "../lib/commandCrypto";
 import { getStoredDeviceIdentity, wipeDeviceKeys } from "../lib/deviceKeys";
 import { clearPendingSend, loadPendingSends, savePendingSend, type PendingEncryptedSend } from "../lib/commandOutbox";
 import { completeLinkedSession } from "../lib/pairing";
+import { watchLinkStatus } from "../lib/linkProbe";
 import { PairingScreen } from "../screens/PairingScreen";
 import { PWA_BUILD_VERSION, loadedScriptFile } from "../lib/buildInfo";
 import { collectWebDiagnostics, type WebDiagnosticReport } from "../lib/diagnostics";
@@ -109,6 +110,7 @@ export default function App() {
   const [version, setVersion] = useState("");
   const [online, setOnline] = useState(navigator.onLine);
   const [authed, setAuthed] = useState<boolean | null>(null);
+  const [linkUnreachable, setLinkUnreachable] = useState(false);
   const [browserDeviceId, setBrowserDeviceId] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [readSync, setReadSync] = useState<ReadSyncState>(IDLE_READ);
@@ -379,11 +381,19 @@ export default function App() {
   };
 
   useEffect(() => {
-    void health().then((value) => setVersion(value.version)).catch(() => setVersion("unreachable"));
-    void fetch("/api/v1/linked-session", { credentials: "include" })
-      .then((response) => response.json())
-      .then((session) => { setAuthed(session.authenticated === true); setCapabilities(session.capabilities || []); setBrowserDeviceId(session.deviceId || null); })
-      .catch(() => setAuthed(false));
+    // A late failure must not overwrite a version a later request already read.
+    const loadVersion = () => void health().then((value) => setVersion(value.version))
+      .catch(() => setVersion(current => current || "unreachable"));
+    loadVersion();
+    return watchLinkStatus({
+      onUnreachable: () => setLinkUnreachable(true),
+      onAnswer: (session, retried) => {
+        setAuthed(session.authenticated);
+        setCapabilities(session.capabilities || []);
+        setBrowserDeviceId(session.deviceId || null);
+        if (retried) loadVersion();
+      },
+    });
   }, []);
 
   useEffect(() => {
@@ -1192,7 +1202,37 @@ export default function App() {
 
   const navigate = (key: TabKey) => setTab(key);
 
-  if (authed === false || authed === null) {
+  if (authed === null) {
+    return (
+      <div className="pairing-shell">
+        <Card className="pairing-card">
+          <Card.Content className="flex flex-col items-center gap-5 p-6 sm:p-8">
+            <div className="pairing-brand">
+              <span className="pairing-brand__mark" aria-hidden="true">M</span>
+              <div>
+                <h1 className="view-title" style={{ fontSize: 18 }}>GMweb Messages</h1>
+              </div>
+            </div>
+            {linkUnreachable ? (
+              <Alert status="warning">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>Server unreachable</Alert.Title>
+                  <Alert.Description>
+                    The link status could not be checked. This does not unlink this browser. Retrying automatically…
+                  </Alert.Description>
+                </Alert.Content>
+              </Alert>
+            ) : (
+              <p className="text-sm text-muted" role="status">Checking this browser&apos;s link…</p>
+            )}
+          </Card.Content>
+        </Card>
+      </div>
+    );
+  }
+
+  if (authed === false) {
     return (
       <PairingScreen
         apiVersion={version || "checking"}

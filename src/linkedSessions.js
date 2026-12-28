@@ -1,9 +1,18 @@
 "use strict";
 const crypto = require("node:crypto");
 const { db } = require("./pairingDb");
-const { assertDeviceRegistration, WEB_PWA } = require("./devicePolicy");
+const { assertDeviceRegistration, WEB_PWA, AI_AGENT } = require("./devicePolicy");
 const COOKIE_NAME = "gmweb_linked_session";
+// Fixed life of every session that is not backed by a phone certificate
+// (recovery, dashboard bridge, AI_AGENT).
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// A certificate-backed browser session slides: each use renews it, up to the
+// certificate expiry.
+const LINK_IDLE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const RENEW_AFTER_MS = 60 * 60 * 1000; // avoid a write on every request
+// Android signs 180-day certificates; one day of margin for sessions that did
+// not record the expiry (createdAt is slightly later than issuedAt).
+const LEGACY_CERTIFICATE_TTL_MS = 179 * 24 * 60 * 60 * 1000;
 const hashToken = token => crypto.createHash("sha256").update(String(token)).digest("hex");
 function gc() {
   db().prepare("DELETE FROM linked_sessions WHERE expires_at <= ?").run(Date.now());
@@ -18,16 +27,41 @@ function gc() {
  * 403) — a send/mark-read/manage/sensitive capability can never be stored on
  * an AI device row. WEB_PWA semantics are unchanged.
  */
-function issue(deviceId, capabilities, trustSequence = 0, certificateExpiresAt = Date.now() + SESSION_TTL_MS, deviceType = WEB_PWA) {
+function issue(deviceId, capabilities, trustSequence = 0, certificateExpiresAt, deviceType = WEB_PWA) {
   gc();
   const registration = assertDeviceRegistration({ deviceType, capabilities });
   const createdAt = Date.now();
   const token = crypto.randomBytes(32).toString("hex");
-  const expiresAt = Math.min(createdAt + SESSION_TTL_MS, certificateExpiresAt);
-  const session = { deviceId, capabilities, trustSequence, deviceType: registration.deviceType, createdAt, expiresAt };
+  const renewable = certificateExpiresAt !== undefined && registration.deviceType !== AI_AGENT;
+  const expiresAt = Math.min(createdAt + (renewable ? LINK_IDLE_TTL_MS : SESSION_TTL_MS),
+    certificateExpiresAt ?? Infinity);
+  const session = { deviceId, capabilities, trustSequence, deviceType: registration.deviceType, createdAt, expiresAt,
+    ...(renewable ? { certificateExpiresAt } : {}) };
   db().prepare("INSERT INTO linked_sessions VALUES (?, ?, ?, ?, ?)")
     .run(hashToken(token), deviceId, expiresAt, createdAt, JSON.stringify(session));
   return token;
+}
+// Sessions linked before renewal existed did not store the certificate expiry.
+// Only a phone certificate yields trustSequence > 0 (recovery sessions have 0),
+// so those browsers can be renewed instead of having to link again. One that
+// was issued for less than the full 7 days was capped by its certificate.
+function legacyCertificateExpiry(session) {
+  if ((session.deviceType || WEB_PWA) !== WEB_PWA || !(session.trustSequence > 0)) return undefined;
+  if (session.expiresAt < session.createdAt + SESSION_TTL_MS) return session.expiresAt;
+  return session.createdAt + LEGACY_CERTIFICATE_TTL_MS;
+}
+// Runs after gc(), so only a live row is ever extended. UPDATE only: a revoked
+// session must never be re-inserted.
+function renew(tokenHash, session) {
+  const certificateExpiresAt = session.certificateExpiresAt ?? legacyCertificateExpiry(session);
+  if (certificateExpiresAt === undefined) return session;
+  const target = Math.min(Date.now() + LINK_IDLE_TTL_MS, certificateExpiresAt);
+  const extend = target - session.expiresAt > RENEW_AFTER_MS;
+  if (!extend && session.certificateExpiresAt !== undefined) return session;
+  const renewed = { ...session, certificateExpiresAt, expiresAt: extend ? target : session.expiresAt };
+  db().prepare("UPDATE linked_sessions SET expires_at = ?, payload = ? WHERE token_hash = ?")
+    .run(renewed.expiresAt, JSON.stringify(renewed), tokenHash);
+  return renewed;
 }
 function resolve(token) {
   if (!token) return null;
@@ -37,7 +71,7 @@ function resolve(token) {
   if (!row) return null;
   if (Date.now() - row.last_seen > 45000)
     db().prepare("UPDATE linked_sessions SET last_seen = ? WHERE token_hash = ?").run(Date.now(), h);
-  return JSON.parse(row.payload);
+  return renew(h, JSON.parse(row.payload));
 }
 function observe(token, ip, userAgent, dataRead = false) {
   if (!token || !resolve(token)) return;
@@ -71,4 +105,4 @@ function telemetry() {
     max(expires_at) AS sessionExpiresAt FROM linked_sessions GROUP BY device_id`).all()
     .map(row => ({ ...row, sessionActive: true, onlineNow: Date.now() - row.lastSeenAt < 90000 }));
 }
-module.exports = { COOKIE_NAME, SESSION_TTL_MS, issue, resolve, observe, presence, revokeDevice, telemetry };
+module.exports = { COOKIE_NAME, SESSION_TTL_MS, LINK_IDLE_TTL_MS, issue, resolve, observe, presence, revokeDevice, telemetry };
