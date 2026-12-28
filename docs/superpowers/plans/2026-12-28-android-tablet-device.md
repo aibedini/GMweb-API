@@ -30,7 +30,7 @@
 ### Task 1: ANDROID_TABLET contract, policy, token and end-to-end tests
 
 **Files:**
-- Modify: `shared/pairing-protocol-v1.json`, `src/devicePolicy.js`, `src/pairingRoutes.js`, `src/linkedDeviceAuth.js` (comments, only if needed), `package.json` + lockfile (0.21.0), `docs/openapi.json`, `docs/INTEGRATION.md`, `docs/PAIRING-PROTOCOL-V1.md`
+- Modify: `shared/pairing-protocol-v1.json`, `src/devicePolicy.js`, `src/pairingRoutes.js`, `src/linkedDeviceAuth.js` (comments, only if needed), `package.json` + lockfile (0.22.0; 0.21.0 is taken by a parallel PR), `docs/openapi.json`, `docs/INTEGRATION.md`, `docs/PAIRING-PROTOCOL-V1.md`
 - Test: `test/pairingCapabilityContract.test.js`, new `test/androidTabletDevice.test.js` (model on `pairingAiDeviceCertificate.test.js` and `linkedDeviceTokenAuth.test.js`)
 
 **Produces:** `devicePolicy.ANDROID_TABLET`; JSON policy: required READ_MESSAGES, SEND_MESSAGES, MARK_READ, RECEIVE_NOTIFICATIONS; optional CONTACTS_READ, READ_OTP, READ_BANK_SECURITY, READ_PASSWORD_RESET, READ_AUTH_CODES, READ_FINANCIAL_NOTIFICATIONS; forbidden MANAGE_DEVICES, AI_SUGGEST; history_grant FULL_HISTORY, FROM_NOW_ON. `POST /api/v1/pairing/complete` returns `token` and sets no cookie for ANDROID_TABLET.
