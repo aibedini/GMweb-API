@@ -52,7 +52,7 @@ function verifyP256(data, sigB64, pubB64) {
 
 const pairing = require("./pairingSessions");
 const linkedSessions = require("./linkedSessions");
-const { AI_AGENT } = require("./devicePolicy");
+const { usesDeviceToken } = require("./devicePolicy");
 const crypto = require("crypto");
 const { db } = require("./pairingDb");
 const { CAPABILITIES, certificateFailureReport } = require("./pairingCertificate");
@@ -166,7 +166,7 @@ function registerPairingRoutes(app, { agentAuthService, config, checkRateLimit, 
           // XR-GA-008: optional device kind. Unknown values are rejected by
           // pairingSessions.createSession against device_type_policy. The
           // canonical transcript/certificate encoding is unaffected.
-          deviceType: { type: "string", enum: ["WEB_PWA", "AI_AGENT"], default: "WEB_PWA" },
+          deviceType: { type: "string", enum: ["WEB_PWA", "AI_AGENT", "ANDROID_TABLET"], default: "WEB_PWA" },
         },
       },
       response: {
@@ -469,8 +469,8 @@ function registerPairingRoutes(app, { agentAuthService, config, checkRateLimit, 
   // HttpOnly Secure SameSite=Strict linked-device session cookie.
   // Capability-scoped: the session inherits exactly the certificate's caps.
   //
-  // XR-GA-008 device token: an AI_AGENT certificate cannot use an HttpOnly
-  // cookie (it has no browser), so its completion returns the SAME session
+  // XR-GA-008 device token: a native client (AI_AGENT, ANDROID_TABLET) has no
+  // browser to hold an HttpOnly cookie, so its completion returns the SAME session
   // token in the JSON body and does NOT set the cookie. WEB_PWA keeps the
   // cookie-only behaviour and never receives the token in JSON. Delivery is
   // over the existing TLS assumption; GMweb stores only the SHA-256 hash and
@@ -484,7 +484,7 @@ function registerPairingRoutes(app, { agentAuthService, config, checkRateLimit, 
         "The browser signs the canonical challenge (GMweb-Link-Session-v1) with the same",
         "operational signing key bound in the certificate. Single-use challenge.",
         "WEB_PWA success sets the HttpOnly linked-session cookie and returns no token.",
-        "AI_AGENT success returns `token` in the JSON body (for `Authorization: Device <token>`)",
+        "AI_AGENT and ANDROID_TABLET success returns `token` in the JSON body (for `Authorization: Device <token>`)",
         "and does not set the cookie. The token is a secret: only the hash is stored by GMweb.",
       ].join("\n"),
       tags: ["Pairing"],
@@ -510,7 +510,7 @@ function registerPairingRoutes(app, { agentAuthService, config, checkRateLimit, 
             capabilities: { type: "array", items: { type: "string" } },
             token: {
               type: "string",
-              description: "Linked-session credential for the `Authorization: Device <token>` scheme. Returned ONLY when the approved certificate's deviceType is AI_AGENT. WEB_PWA completions receive the HttpOnly cookie instead and this field is absent. Treat it as a secret: store it in the device's OS keystore, never log it and never place it in a URL."
+              description: "Linked-session credential for the `Authorization: Device <token>` scheme. Returned ONLY when the approved certificate's deviceType is AI_AGENT or ANDROID_TABLET. WEB_PWA completions receive the HttpOnly cookie instead and this field is absent. Treat it as a secret: store it in the device's OS keystore, never log it and never place it in a URL."
             }
           }
         }
@@ -614,10 +614,10 @@ function registerPairingRoutes(app, { agentAuthService, config, checkRateLimit, 
       reply.code(409).send({ error: "challenge_already_used" });
       return reply;
     }
-    // AI_AGENT is a native client: it gets the token in the body and no
-    // cookie. WEB_PWA keeps the HttpOnly cookie and never sees the token.
-    const aiAgent = cert.deviceType === AI_AGENT;
-    if (!aiAgent) setLinkedSessionCookie(reply, token, cert.expiresAt);
+    // A native client gets the token in the body and no cookie. WEB_PWA keeps
+    // the HttpOnly cookie and never sees the token.
+    const deviceToken = usesDeviceToken(cert.deviceType);
+    if (!deviceToken) setLinkedSessionCookie(reply, token, cert.expiresAt);
     markPairing(request, "WEB_LINK_SESSION", "SUCCESS", "linked_session_issued", {
       sessionId: body.pairingSessionId,
       deviceId: taken.deviceId,
@@ -629,7 +629,7 @@ function registerPairingRoutes(app, { agentAuthService, config, checkRateLimit, 
       capabilities,
       // Never included in a log or in the persisted session: the registry
       // stores the SHA-256 hash only (linkedSessions.issue).
-      ...(aiAgent ? { token } : {}),
+      ...(deviceToken ? { token } : {}),
     };
   });
 
@@ -658,7 +658,8 @@ function registerPairingRoutes(app, { agentAuthService, config, checkRateLimit, 
     const token = request.cookies ? request.cookies[linkedSessions.COOKIE_NAME] : "";
     const session = linkedSessions.resolve(token);
     // Extends cookies already issued with a shorter Max-Age.
-    if (session?.certificateExpiresAt) setLinkedSessionCookie(reply, token, session.certificateExpiresAt);
+    if (session?.certificateExpiresAt && !usesDeviceToken(session.deviceType))
+      setLinkedSessionCookie(reply, token, session.certificateExpiresAt);
     if (!session) {
       return { authenticated: false, deviceId: null, deviceType: null, capabilities: [], trustSequence: 0, historyStage: null };
     }

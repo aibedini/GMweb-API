@@ -3,6 +3,7 @@ const cors = require("@fastify/cors");
 const cookie = require("@fastify/cookie");
 const linkedSessions = require("./linkedSessions");
 const { authorizeLinkedSession } = require("./linkedDeviceAuth");
+const { linkedDeviceLabel } = require("./devicePolicy");
 const proxy = require("@fastify/http-proxy");
 const swagger = require("@fastify/swagger");
 const swaggerUi = require("@fastify/swagger-ui");
@@ -835,7 +836,7 @@ function requireToken(request, reply, done) {
   //
   // Two credentials share ONE decision (src/linkedDeviceAuth.js):
   //   * the `gmweb_linked_session` HttpOnly cookie (browser / WEB_PWA), and
-  //   * `Authorization: Device <token>` (native AI_AGENT, XR-GA-008).
+  //   * `Authorization: Device <token>` (native AI_AGENT / ANDROID_TABLET).
   // Both go through the same capability whitelist and the same
   // `request.linkedDevice` binding. A valid cookie always wins; without one,
   // a Device header is resolved with linkedSessions.resolve(). Invalid,
@@ -998,7 +999,7 @@ function requireToken(request, reply, done) {
 
 function activityActor(request) {
   if (request._projectKey) return { type: "api_key", name: request._projectKey.name, id: request._projectKey.id };
-  if (request.linkedDevice) return { type: "device", name: "Linked PWA", id: shortLogHash(request.linkedDevice.deviceId) };
+  if (request.linkedDevice) return { type: "device", name: linkedDeviceLabel(request.linkedDevice.deviceType), id: shortLogHash(request.linkedDevice.deviceId) };
   if (requestPath(request.url).startsWith("/gateway/")) return { type: "device", name: "Android gateway" };
   if (dashboardSession(request)) return { type: "dashboard", name: config.dashboardUsername || "Dashboard operator" };
   if (bearerToken(request)) return { type: "master", name: "Master API token" };
@@ -3472,7 +3473,7 @@ app.get("/api/v1/sse", {
   attachSseHeartbeat(reply);
 
   if (request.linkedDevice) {
-    // Cookie (browser) or Device-token (AI_AGENT) credential — both are
+    // Cookie (browser) or Device-token (native device) credential — both are
     // re-checked for revocation while the stream is open. The raw token stays
     // in memory only; streaming logs never include it.
     reply._linkedToken = request.linkedDeviceToken ||

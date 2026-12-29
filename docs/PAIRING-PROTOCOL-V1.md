@@ -43,10 +43,11 @@ Approval consumption, challenge consumption/session issuance, and trust
 revocation/session invalidation are transactional. State lives in
 `pairing_sessions`, `pairing_challenges`, `linked_sessions` and
 `primary_setup_claims` in the existing `data/control-plane.db`.
-A certificate-backed `WEB_PWA` session is renewed by use: it ends after 30 days
-unused, on revocation or unlink, or at the phone-signed certificate expiry (at
-most 180 days). `GET /api/v1/linked-session` re-sets its cookie, whose Max-Age
-runs to the certificate expiry. Recovery, dashboard-bridge and `AI_AGENT`
+A certificate-backed `WEB_PWA` or `ANDROID_TABLET` session is renewed by use: it
+ends after 30 days unused, on revocation or unlink, or at the phone-signed
+certificate expiry (at most 180 days). For `WEB_PWA`,
+`GET /api/v1/linked-session` re-sets the cookie, whose Max-Age runs to the
+certificate expiry. Recovery, dashboard-bridge and `AI_AGENT`
 sessions last at most seven days, without renewal. No session exceeds its
 certificate expiry.
 An applied `DEVICE_CAPABILITIES_CHANGED` statement replaces the capabilities of
@@ -92,13 +93,27 @@ platform JSON implementation rather than the JVM substitute.
 
 `capability_definitions` in `shared/pairing-protocol-v1.json` (byte-identical
 copy in `Messages/protocol/pairing-protocol-v1.json`) is the ONE canonical
-capability contract. It has three groups:
+capability contract. It has four groups:
 
 | Group | Capabilities | Meaning |
 | --- | --- | --- |
 | base | READ_MESSAGES, SEND_MESSAGES, MARK_READ, RECEIVE_NOTIFICATIONS | every newly approved browser receives them |
 | sensitive | CONTACTS_READ, READ_OTP, READ_BANK_SECURITY, READ_PASSWORD_RESET, READ_AUTH_CODES, READ_FINANCIAL_NOTIFICATIONS | per-device user-selected grants (LinkedDevicesScreen toggles); existing browsers must be re-approved for contacts |
 | reserved | MANAGE_DEVICES | allowlisted server-side; not granted by today's Android UI |
+| ai | AI_SUGGEST | AI_AGENT only |
+
+`device_type_policy` in the same file decides which of them a certificate may
+carry:
+
+| deviceType | Required | Optional | Forbidden | History grant | Session transport |
+| --- | --- | --- | --- | --- | --- |
+| WEB_PWA | base | sensitive, reserved | ai | FULL_HISTORY, FROM_NOW_ON | HttpOnly cookie |
+| ANDROID_TABLET | base | sensitive | reserved, ai | FULL_HISTORY, FROM_NOW_ON | `Authorization: Device <token>` |
+| AI_AGENT | READ_MESSAGES, AI_SUGGEST | none | all others | FROM_NOW_ON | `Authorization: Device <token>` |
+
+The pairing session's `deviceType` and the certificate's must match. An
+ANDROID_TABLET pairs with the same transcript, certificate and challenge bytes
+as a browser; only `/pairing/complete` differs, returning `token` and no cookie.
 
 The server reads its allowlist from that JSON — never from a hardcoded set.
 Android derives its certificate builder from `PairingCapabilityContract.kt`

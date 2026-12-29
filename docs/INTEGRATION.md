@@ -1,3 +1,50 @@
+### GMweb 0.22.0: linked Android tablet
+
+A tablet links to the phone the way a browser does, as device type
+`ANDROID_TABLET`, and authenticates like a native device.
+
+1. `POST /api/v1/pairing/session` with `deviceType: "ANDROID_TABLET"`. Show the
+   QR or pairing code and poll `GET /api/v1/pairing/status`, as a browser does.
+   The server still needs the `https` web origin and API origin in the
+   transcript (both server-derived).
+2. The phone signs a certificate with `deviceType: "ANDROID_TABLET"`.
+   Required: `READ_MESSAGES`, `SEND_MESSAGES`, `MARK_READ`,
+   `RECEIVE_NOTIFICATIONS`. Optional: `CONTACTS_READ`, `READ_OTP`,
+   `READ_BANK_SECURITY`, `READ_PASSWORD_RESET`, `READ_AUTH_CODES`,
+   `READ_FINANCIAL_NOTIFICATIONS`. Forbidden: `MANAGE_DEVICES`, `AI_SUGGEST`.
+   History grant: `FULL_HISTORY` or `FROM_NOW_ON`.
+3. `POST /api/v1/pairing/complete` returns `token` and sets no cookie. Keep it
+   in the Android Keystore; never log it or put it in a URL. Send it as
+   `Authorization: Device <token>`.
+
+The token opens the same surface as a browser's linked session: `sync`,
+`sync/ack`, the `/api/v1/web/*` reads, `keyring`, `key-grants`, `telemetry`,
+`status`, `command-key` and commands. The wake-up signal is the existing
+`GET /api/v1/sse` stream; it carries no message content.
+
+A tablet may create only `SEND_SMS`, `MARK_THREAD_READ`,
+`REFRESH_DEVICE_TELEMETRY` and `FETCH_THREAD_HISTORY`, each as an `envelope.v1`
+encrypted payload (`400 encrypted_command_required` otherwise). Any other type,
+including `SUGGESTIONS_READY`, is `403 command_type_not_allowed_for_device`.
+A tablet sees only the commands it created.
+
+The token lives as a linked browser's session does (0.21.0): every use renews
+it, and it ends only after 30 days unused, on revocation or unlink, or at the
+certificate expiry (at most 180 days). The token string does not change. An
+applied `DEVICE_CAPABILITIES_CHANGED` statement takes effect on it at once and
+can never add `MANAGE_DEVICES` or `AI_SUGGEST`.
+
+`DELETE /api/v1/linked-session` unlinks this tablet only. From then on, and after
+expiry or a revocation by the phone, calls return
+`401 {"error":"invalid_device_token"}`: wipe the phone database, keys and token.
+To check the link, call `GET /api/v1/sync` or
+`GET /api/v1/linked-device/status` and treat only that `401` as unlinked; a
+network error or a 5xx is not an unlink. Do not use
+`GET /api/v1/linked-session` as a link check: it reads only the browser cookie,
+so with a `Device` token, valid or not, it answers `200` with
+`authenticated: false`. `/admin/*`, `/gateway/*` and
+`/api/v1/agent/*` are never open to this token.
+
 ### GMweb 0.21.0: linked browsers stay linked while used
 
 A browser linked by the phone (`WEB_PWA` with a phone-signed certificate) is no

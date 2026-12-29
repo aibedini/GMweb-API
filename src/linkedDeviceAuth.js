@@ -7,7 +7,7 @@
  *
  *   * `gmweb_linked_session` cookie — the browser (WEB_PWA) credential, with
  *     the original eight-branch capability whitelist.
- *   * `Authorization: Device <token>` — the native/AI_AGENT credential issued
+ *   * `Authorization: Device <token>` — the AI_AGENT/ANDROID_TABLET credential issued
  *     by `/api/v1/pairing/complete`. The device token is accepted ONLY on the
  *     same `/api/v1/` surface and goes through the SAME whitelist and the SAME
  *     `request.linkedDevice` binding as the cookie. It is never a substitute
